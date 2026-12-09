@@ -1,0 +1,37 @@
+.upcoming-dues .panel-head { flex-wrap: wrap; }
+.dues-range, .dues-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.dues-range .button, .dues-actions .button, .dues-list .button { min-height: 40px; }
+.dues-total { margin: 0 0 10px; }
+.dues-total strong { font-size: 1.2rem; }
+.dues-total span, .dues-empty { color: var(--muted); }
+.dues-list {
+  padding: 0;
+  margin: 0 0 12px;
+  list-style: none;
+}
+.dues-list li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+.dues-detail, .dues-amount { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.dues-detail { overflow-wrap: anywhere; }
+.dues-detail small { color: var(--muted); }
+.dues-amount { align-items: flex-end; text-align: right; }
+.dues-amount .badge { white-space: normal; }
+.dues-actions { margin-top: 12px; }
+.dues-form { display: grid; gap: 12px; }
+.dues-form > p { margin: 0; }
+.dues-checkbox { display: flex; align-items: flex-start; gap: 8px; }
+@media (max-width: 580px) {
+  .dues-list li { grid-template-columns: 20px minmax(0, 1fr) minmax(70px, auto); }
+  .dues-list li > button { grid-column: 2 / -1; justify-self: start; }
+}

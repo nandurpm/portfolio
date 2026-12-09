@@ -1,3 +1,5 @@
+import { UpcomingDues } from "../components/UpcomingDues";
+import { HomeBudgetSummary } from "../components/HomeBudgetSummary";
 import { reportCategories } from '../domain/ledger';
 import { FinancialPosition } from '../components/FinancialPosition';
 import { WorkspaceOverview } from '../components/WorkspaceOverview';
@@ -198,8 +200,10 @@ export function ProgressTable({ whole = false }: { whole?: boolean }) {
 export default function Dashboard({
   navigate,
   addEntry,
+  openBudgetEntries,
 }: {
-  navigate: (page: string) => void;
+  navigate: (page: string, section?: string) => void;
+  openBudgetEntries: (filter: { categoryId: string; month: string }) => void;
   addEntry: (kind: 'Income' | 'Expense') => void;
 }) {
   const p = usePlan(),
@@ -271,7 +275,7 @@ export default function Dashboard({
         <div className="dashboard-hero-actions" role="group" aria-label="Quick actions">
           <button className="button income-action" onClick={() => addEntry('Income')}><Plus size={18} /> Add income</button>
           <button className="button expense-action" onClick={() => addEntry('Expense')}><Plus size={18} /> Add expense</button>
-          <button className="button secondary" onClick={() => navigate('reports')}>View reports</button>
+          <button className="button secondary" onClick={() => navigate('reports', 'Monthly PDF')}>View reports</button>
         </div>
       </section>
       <div className="stats-grid dashboard-kpis">
@@ -302,6 +306,8 @@ export default function Dashboard({
           <ArrowUpRight size={16} />
         </button>
       </nav>
+      <HomeBudgetSummary plan={p} month={m} through={date} onOpenEntries={openBudgetEntries} onOpenBudget={() => navigate("budget")} />
+      <UpcomingDues navigate={navigate} />
       <MobileRecentActivity navigate={navigate} />
       <FinancialPosition onManage={()=>navigate('accounts')}/>
       <div className="month-banner">

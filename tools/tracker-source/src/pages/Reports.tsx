@@ -245,8 +245,7 @@ export default function Reports() {
           </span>
           <h2>Monthly PDF</h2>
           <p>
-            Selected-month comparisons, category totals and your cumulative
-            savings in a printable report.
+            {monthLabel(p.settings.selectedMonth, true)}: category totals, comparisons and cumulative savings in a printable report.
           </p>
           <button
             disabled={!!busy}
