@@ -1,7 +1,7 @@
 import { userError } from '../domain/user-error';
 import { archivedEntryCount } from '../domain/archive';
 import { WEB_APP } from "../web-mode";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   FileSpreadsheet,
   FileText,
@@ -19,6 +19,7 @@ import { envelopeFrom } from "../domain/history";
 import { money } from "../domain/calculate";
 import { monthLabel } from "../domain/dates";
 import { saveBytes, saveText, chooseFile } from "../io/files";
+import { importSizeError, TABLE_IMPORT_BYTES } from "../io/import-limits";
 import { exportWorkbook, exportRange, monthlyReport } from "../io/export";
 import {
   readWorkbook,
@@ -51,9 +52,12 @@ export default function Reports() {
     [mapping, setMapping] = useState<ColumnMapping>(defaultMapping),
     [preview, setPreview] = useState<ImportPreview | null>(null),
     [error, setError] = useState(""),
-    [mode, setMode] = useState("replace"),
+    [mode, setMode] = useState<"replace" | "append">("replace"),
+    [importBusy, setImportBusy] = useState(false),
     [remap, setRemap] = useState<Record<string, string>>({}),
     [pdfPreview, setPdfPreview] = useState(false);
+  const importRequest = useRef(0);
+  useEffect(() => () => { importRequest.current++; }, []);
   const [start, end] = exportRange(p);
   const archivedCount = archivedEntryCount(p);
   const reportEntries = p.entries.filter((e) => e.date >= start && e.date <= end);
@@ -74,81 +78,113 @@ export default function Reports() {
       setBusy("");
     }
   }
-  async function loadPreview(f = file, map = mapping) {
-    if (!f) return;
-    setBusy("Reading workbook");
+  function clearImport() {
+    importRequest.current++;
+    setImportBusy(false);
+    setFile(null);
+    setPreview(null);
+    setHeaders([]);
+    setMapping(defaultMapping);
+    setRemap({});
     setError("");
+  }
+  function importError(error: unknown) {
+    // Electron prefixes IPC errors; surface only our exact size message, never raw IPC details.
+    const sizeError = importSizeError(TABLE_IMPORT_BYTES);
+    return error instanceof Error && error.message.includes(sizeError) ? sizeError : userError(error);
+  }
+  async function readPreview(
+    f: NonNullable<typeof file>,
+    map: ColumnMapping,
+    request: number,
+  ) {
+    const pre = f.name.toLowerCase().endsWith(".csv")
+      ? readCSV(new TextDecoder().decode(f.bytes), p, map)
+      : await readWorkbook(f.bytes, p, map);
+    if (request !== importRequest.current) return;
+    pre.plan.source.filename = f.name;
+    setPreview(pre);
+  }
+  async function loadPreview() {
+    if (!file || importBusy) return;
+    const request = ++importRequest.current;
+    setPreview(null);
+    setRemap({});
+    setError("");
+    setImportBusy(true);
     try {
-      const pre = f.name.toLowerCase().endsWith(".csv")
-        ? readCSV(new TextDecoder().decode(f.bytes), p, map)
-        : await readWorkbook(f.bytes, p, map);
-      pre.plan.source.filename = f.name;
-      setPreview(pre);
-      setRemap({});
+      await readPreview(file, mapping, request);
     } catch (e) {
-      setPreview(null);
-      setError(userError(e));
+      if (request === importRequest.current) setError(importError(e));
     } finally {
-      setBusy("");
+      if (request === importRequest.current) setImportBusy(false);
     }
   }
   async function openImport() {
-    const f = await chooseFile(["xlsx", "csv"]);
-    if (!f) return;
-    if (f.bytes.byteLength > 10 * 1024 * 1024) { setError('Import is too large. Maximum size is 10 MB.'); return; }
-    setFile(f);
-    setMode(f.name.toLowerCase().endsWith(".csv") ? "append" : "replace");
+    clearImport();
+    const request = importRequest.current;
+    setImportBusy(true);
     try {
+      const f = await chooseFile(["xlsx", "csv"]);
+      if (!f || request !== importRequest.current) return;
+      if (!/\.(csv|xlsx)$/i.test(f.name)) throw Error('Choose an Excel .xlsx or CSV file.');
+      // Publish a filename and mapping only after this exact file passes inspection.
       const h = await inspectColumns(f.bytes, f.name);
+      if (request !== importRequest.current) return;
+      setFile(f);
+      setMode(f.name.toLowerCase().endsWith(".csv") ? "append" : "replace");
       setHeaders(h);
-      setMapping(defaultMapping);
-      await loadPreview(f, defaultMapping);
+      await readPreview(f, defaultMapping, request);
     } catch (e) {
-      setError(userError(e));
+      if (request === importRequest.current) setError(importError(e));
+    } finally {
+      if (request === importRequest.current) setImportBusy(false);
     }
   }
   async function applyImport() {
-    if (!preview) return;
-    if (
-      !(await confirm(
-        mode === "replace"
-          ? "Replace the current plan?"
-          : "Append imported entries?",
+    if (!preview || !file || importBusy || busy) return;
+    const request = importRequest.current;
+    const stillCurrent = () => request === importRequest.current;
+    setImportBusy(true);
+    try {
+      if (!(await confirm(
+        mode === "replace" ? "Replace the current plan?" : "Append imported entries?",
         `${preview.plan.entries.length} entries are ready. ${preview.warnings.length} warnings were reported. ${mode === "replace" ? "Your current plan can be restored with Undo or a backup." : "Existing transactions will be kept; identical imports can create duplicates."}`,
         false,
         "Import",
-      ))
-    )
-      return;
-    if (mode === "append" && preview.plan.entries.some(e => p.entries.some(existing => existing.date === e.date && existing.categoryId === e.categoryId && Math.round(existing.amount * 100) === Math.round(e.amount * 100))) && !(await confirm("Possible duplicate imports", "Matching dates, categories and amounts already exist. Re-importing may count them twice. Review the preview before continuing.", false, "Append anyway"))) return;
-    try {
+      )) || !stillCurrent()) return;
+      if (
+        mode === "append" &&
+        preview.plan.entries.some((e) => p.entries.some((existing) =>
+          existing.date === e.date && existing.categoryId === e.categoryId &&
+          Math.round(existing.amount * 100) === Math.round(e.amount * 100),
+        )) &&
+        !(await confirm("Possible duplicate imports", "Matching dates, categories and amounts already exist. Re-importing may count them twice. Review the preview before continuing.", false, "Append anyway"))
+      ) return;
+      if (!stillCurrent()) return;
       const imported = structuredClone(preview.plan);
       for (const e of imported.entries) {
-        const name =
-          imported.categories.find((c) => c.id === e.categoryId)?.name ?? "";
+        const name = imported.categories.find((c) => c.id === e.categoryId)?.name ?? "";
         if (remap[name]) e.categoryId = remap[name];
       }
       const additions = p.categories.filter(
-        (c) =>
-          Object.values(remap).includes(c.id) &&
-          !imported.categories.some((i) => i.id === c.id),
+        (c) => Object.values(remap).includes(c.id) && !imported.categories.some((i) => i.id === c.id),
       );
       imported.categories.push(...additions);
-      store.change(`Import ${file?.name}`, (d) => {
+      store.change(`Import ${file.name}`, (d) => {
         if (mode === "replace") Object.assign(d, imported);
         else {
           for (const c of imported.categories)
             if (!d.categories.some((x) => x.id === c.id)) d.categories.push(c);
-          d.entries.push(
-            ...imported.entries.map((e) => ({ ...e, id: crypto.randomUUID() })),
-          );
+          for (const e of imported.entries) d.entries.push({ ...e, id: crypto.randomUUID() });
         }
       });
       toast("Import applied and saved.");
-      setFile(null);
-      setPreview(null);
+      clearImport();
     } catch (e) {
-      toast(userError(e), true);
+      if (stillCurrent()) toast(importError(e), true);
+    } finally {
+      if (stillCurrent()) setImportBusy(false);
     }
   }
   async function pdf() {
@@ -289,8 +325,8 @@ export default function Reports() {
         action={
           <button
             className="button"
-            disabled={!!busy}
-            onClick={() => void run("Open import", openImport)}
+            disabled={!!busy || importBusy}
+            onClick={() => void openImport()}
           >
             <Upload size={17} />
             Import Excel or CSV
@@ -309,6 +345,8 @@ export default function Reports() {
           </div>
           <ArrowRight size={22} />
         </div>
+        {error && <div className="callout error" role="alert">{error}</div>}
+        {importBusy && <p role="status">Working on import…</p>}
         {file && (
           <div className="import-preview">
             <div className="panel-head">
@@ -318,10 +356,7 @@ export default function Reports() {
               </div>
               <button
                 className="text-button"
-                onClick={() => {
-                  setFile(null);
-                  setPreview(null);
-                }}
+                onClick={clearImport}
               >
                 Cancel import
               </button>
@@ -332,9 +367,14 @@ export default function Reports() {
                   <select
                     aria-label={`Map ${k}`}
                     value={v}
-                    onChange={(e) =>
-                      setMapping({ ...mapping, [k]: e.target.value })
-                    }
+                    disabled={importBusy}
+                    onChange={(e) => {
+                      importRequest.current++;
+                      setPreview(null);
+                      setRemap({});
+                      setError("");
+                      setMapping({ ...mapping, [k]: e.target.value });
+                    }}
                   >
                     <option value="">Not present</option>
                     {[...new Set([v, ...headers])].filter(Boolean).map((h) => (
@@ -346,13 +386,21 @@ export default function Reports() {
             </div>
             <button
               className="button secondary"
-              disabled={!!busy}
+              disabled={!!busy || importBusy}
               onClick={() => void loadPreview()}
             >
               <RefreshCw size={16} />
               Refresh preview with mapping
             </button>
-            {error && <div className="callout error">{error}</div>}
+            <Field label="Import mode">
+              <select value={mode} disabled={importBusy} onChange={(e) => {
+                setMode(e.target.value === "append" ? "append" : "replace");
+                void loadPreview();
+              }}>
+                <option value="replace">Replace plan and entries</option>
+                <option value="append">Append entries only</option>
+              </select>
+            </Field>
             {preview && (
               <>
                 <h3>Step 2 · Review the import</h3>
@@ -374,6 +422,7 @@ export default function Reports() {
                         <Field key={name} label={name}>
                           <select
                             value={remap[name] ?? ""}
+                            disabled={importBusy}
                             onChange={(e) =>
                               setRemap({ ...remap, [name]: e.target.value })
                             }
@@ -442,16 +491,7 @@ export default function Reports() {
                   )}
                 </div>
                 <div className="import-actions">
-                  <Field label="Import mode">
-                    <select
-                      value={mode}
-                      onChange={(e) => setMode(e.target.value)}
-                    >
-                      <option value="replace">Replace plan and entries</option>
-                      <option value="append">Append entries only</option>
-                    </select>
-                  </Field>
-                  <button className="button" onClick={() => void applyImport()}>
+                  <button className="button" disabled={!!busy || importBusy} onClick={() => void applyImport()}>
                     <Check size={17} />
                     Apply import
                   </button>

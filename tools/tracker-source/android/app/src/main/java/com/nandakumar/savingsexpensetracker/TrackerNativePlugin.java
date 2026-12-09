@@ -226,8 +226,83 @@ public class TrackerNativePlugin extends Plugin {
  private String mime(String ext){if("xlsx".equals(ext))return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";if("csv".equals(ext))return "text/csv";if("pdf".equals(ext))return "application/pdf";return "application/json";}
  @PluginMethod public void saveFile(PluginCall call){String ext=call.getString("extension");if(!Arrays.asList("xlsx","csv","json","pdf").contains(ext)){call.reject("Unsupported export");return;}Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType(mime(ext));i.putExtra(Intent.EXTRA_TITLE,call.getString("name","Savings and Expense Tracker."+ext));startActivityForResult(call,i,"exportDone");}
  @ActivityCallback private void exportDone(PluginCall call,ActivityResult result){if(call==null)return;try{JSObject o=new JSObject();Uri uri=result.getData()==null?null:result.getData().getData();if(result.getResultCode()!=Activity.RESULT_OK||uri==null){o.put("path",org.json.JSONObject.NULL);call.resolve(o);return;}byte[] bytes=Base64.decode(call.getString("base64",""),Base64.DEFAULT);try(OutputStream out=getContext().getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("Cannot open destination");out.write(bytes);}o.put("path",uri.toString());call.resolve(o);}catch(Exception e){call.reject("Export failed",e);}}
- @PluginMethod public void openFile(PluginCall call){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.addCategory(Intent.CATEGORY_OPENABLE);i.setType("*/*");i.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/json","application/octet-stream","text/plain","text/csv","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});startActivityForResult(call,i,"importDone");}
- @ActivityCallback private void importDone(PluginCall call,ActivityResult result){if(call==null)return;Uri uri=result.getData()==null?null:result.getData().getData();if(result.getResultCode()!=Activity.RESULT_OK||uri==null){call.resolve();return;}try{String name="import.json";try(Cursor c=getContext().getContentResolver().query(uri,null,null,null,null)){if(c!=null&&c.moveToFirst()){int col=c.getColumnIndex(OpenableColumns.DISPLAY_NAME);if(col>=0)name=c.getString(col);}}byte[] data;try(InputStream in=getContext().getContentResolver().openInputStream(uri);ByteArrayOutputStream out=new ByteArrayOutputStream()){if(in==null)throw new IOException("Cannot read file");byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){out.write(buf,0,n);if(out.size()>100000000)throw new IOException("File is too large");}data=out.toByteArray();}JSObject o=new JSObject();o.put("name",name);o.put("base64",Base64.encodeToString(data,Base64.NO_WRAP));call.resolve(o);}catch(Exception e){call.reject("Import failed",e);}}
+ private static final int MIB = 1024 * 1024;
+ private static int importLimit(PluginCall call) throws org.json.JSONException {
+  JSArray requested = call.getArray("extensions");
+  if (requested == null || requested.length() == 0) throw new IllegalArgumentException("Choose Excel, CSV or JSON files only.");
+  boolean backupOnly = true;
+  for (int index = 0; index < requested.length(); index++) {
+   String extension = requested.getString(index);
+   if (!Arrays.asList("xlsx", "csv", "json").contains(extension))
+    throw new IllegalArgumentException("Choose Excel, CSV or JSON files only.");
+   if (!"json".equals(extension)) backupOnly = false;
+  }
+  return (backupOnly ? 100 : 10) * MIB;
+ }
+ @PluginMethod public void openFile(PluginCall call) {
+  try {
+   importLimit(call);
+   JSArray requested = call.getArray("extensions");
+   List<String> types = new ArrayList<>();
+   for (int index = 0; index < requested.length(); index++)
+    types.add(mime(requested.getString(index)));
+   // Some document providers advertise only generic MIME types. Check the display extension again after selection.
+   Collections.addAll(types, "application/octet-stream", "text/plain");
+   Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+   intent.addCategory(Intent.CATEGORY_OPENABLE);
+   intent.setType("*/*");
+   intent.putExtra(Intent.EXTRA_MIME_TYPES, types.toArray(new String[0]));
+   startActivityForResult(call, intent, "importDone");
+  } catch (Exception e) { call.reject("Could not open a file picker.", e); }
+ }
+ @ActivityCallback private void importDone(PluginCall call, ActivityResult result) {
+  if (call == null) return;
+  Uri uri = result.getData() == null ? null : result.getData().getData();
+  if (result.getResultCode() != Activity.RESULT_OK || uri == null) { call.resolve(); return; }
+  try {
+   int maxBytes = importLimit(call);
+   String sizeError = "Choose a file no larger than " + maxBytes / MIB + " MB.";
+   String name = null;
+   android.content.ContentResolver resolver = getContext().getContentResolver();
+   try (Cursor cursor = resolver.query(uri, new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE}, null, null, null)) {
+    if (cursor != null && cursor.moveToFirst()) {
+     int nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+     if (nameIndex >= 0) name = cursor.getString(nameIndex);
+     int sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE);
+     if (sizeIndex >= 0 && !cursor.isNull(sizeIndex) && cursor.getLong(sizeIndex) > maxBytes) {
+      call.reject(sizeError); return;
+     }
+    }
+   }
+   JSArray requested = call.getArray("extensions");
+   if (name == null) {
+    // Choose only a declared fallback. A named file must still match the requested extension.
+    name = "import." + requested.getString(0);
+   }
+   boolean supported = false;
+   for (int index = 0; index < requested.length(); index++) {
+    if (name.toLowerCase(Locale.ROOT).endsWith("." + requested.getString(index))) {
+     supported = true; break;
+    }
+   }
+   if (!supported) { call.reject("Choose a file in one of the allowed formats."); return; }
+   byte[] data;
+   try (InputStream input = resolver.openInputStream(uri); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+    if (input == null) throw new IOException("Cannot read file");
+    byte[] buffer = new byte[8192];
+    int count;
+    while ((count = input.read(buffer, 0, Math.min(buffer.length, maxBytes - output.size() + 1))) != -1) {
+     if (count > maxBytes - output.size()) { call.reject(sizeError); return; }
+     output.write(buffer, 0, count);
+    }
+    data = output.toByteArray();
+   }
+   JSObject imported = new JSObject();
+   imported.put("name", name);
+   imported.put("base64", Base64.encodeToString(data, Base64.NO_WRAP));
+   call.resolve(imported);
+  } catch (Exception e) { call.reject("Cannot read the selected file.", e); }
+ }
  private WebView printWebView;
  private void releasePrintView(WebView view){if(printWebView==view){view.destroy();printWebView=null;}}
  @Override protected void handleOnDestroy(){if(printWebView!=null){printWebView.destroy();printWebView=null;}}

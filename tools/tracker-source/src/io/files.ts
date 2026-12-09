@@ -1,3 +1,5 @@
+import { checkImportSize, importFileLimit } from './import-limits';
+
 export async function saveBytes(name: string, bytes: Uint8Array, extension: string) {
   if (window.desktop) return window.desktop.saveFile(name, bytes, extension);
   const blob = new Blob([new Uint8Array(bytes)], {
@@ -23,14 +25,27 @@ export const saveText = (name: string, text: string, extension: string) =>
 export async function chooseFile(
   extensions: string[],
 ): Promise<{ name: string; bytes: Uint8Array } | null> {
-  if (window.desktop) return window.desktop.openFile(extensions);
-  return new Promise((resolve) => {
+  const maxBytes = importFileLimit(extensions);
+  if (window.desktop) {
+    const file = await window.desktop.openFile(extensions);
+    if (file) checkImportSize(file.bytes.byteLength, maxBytes);
+    return file;
+  }
+  return new Promise((resolve, reject) => {
     const i = document.createElement('input');
     i.type = 'file';
     i.accept = extensions.map((e) => '.' + e).join(',');
     i.onchange = async () => {
       const f = i.files?.[0];
-      resolve(f ? { name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) } : null);
+      if (!f) { resolve(null); return; }
+      try {
+        checkImportSize(f.size, maxBytes);
+        const bytes = new Uint8Array(await f.arrayBuffer());
+        checkImportSize(bytes.byteLength, maxBytes);
+        resolve({ name: f.name, bytes });
+      } catch (error) {
+        reject(error);
+      }
     };
     i.oncancel = () => resolve(null);
     i.click();

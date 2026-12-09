@@ -67,6 +67,8 @@ jobs:
           cache-dependency-path: tools/tracker-source/package-lock.json
       - name: Install pinned dependencies
         run: npm ci
+      - name: Require a clean dependency audit
+        run: npm audit
       - name: Verify version and release tag
         shell: bash
         run: |

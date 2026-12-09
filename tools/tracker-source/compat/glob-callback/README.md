@@ -1,9 +1,9 @@
 # Legacy glob API adapter
 
 This private npm workspace is **not an upstream glob release**. Its explicit
-`14.0.3-compat.1` version identifies the local adapter. All matching/traversal is
-delegated to the registry alias `glob-modern` → official `glob@14.0.3`; optional
-brace expansion uses official `minimatch@11.0.4`. Both packages remain pinned and
+`14.0.9-compat.1` version identifies the local adapter. All matching/traversal is
+delegated to the registry alias `glob-modern` → official `glob@14.0.9`; optional
+brace expansion uses official `minimatch@11.0.12`. Both packages remain pinned and
 integrity-checked in the root lockfile. No glob 7 implementation is included.
 
 Only `archiver-utils@<4` and `rimraf@<3` are redirected to this workspace. They

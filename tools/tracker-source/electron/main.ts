@@ -19,6 +19,8 @@ import { pathToFileURL } from "node:url";
 import { openGoogleOAuth, cancelGoogleOAuth } from "./google-oauth";
 import { LocalStore } from "./storage";
 import { sessionPath } from "./session-path";
+import { readBoundedImportFile } from "./bounded-import";
+import { importFileLimit } from "../src/io/import-limits";
 import { APP_NAME, LEGACY_APP_NAME, type Envelope } from "../src/domain/types";
 import { freshEnvelope } from "../src/domain/defaults";
 import { today, inRange, daysIn } from "../src/domain/dates";
@@ -295,10 +297,10 @@ else {
     );
     handle("file:open", async (exts: string[]) => {
       if (
-        !Array.isArray(exts) ||
-        exts.some((x) => !["xlsx", "csv", "json"].includes(x))
+        !Array.isArray(exts)
       )
         throw Error("Unsupported import type");
+      const maxBytes = importFileLimit(exts);
       const result = await dialog.showOpenDialog(win!, {
         title: APP_NAME,
         properties: ["openFile"],
@@ -307,11 +309,12 @@ else {
       if (result.canceled) return null;
       const file = result.filePaths[0];
       if (!file) return null;
-      if ((await fs.stat(file)).size > 100 * 1024 * 1024)
-        throw Error("Choose a file smaller than 100 MB.");
+      const name = path.basename(file);
+      if (!exts.includes(path.extname(name).slice(1).toLowerCase()))
+        throw Error("Choose a file in one of the allowed formats.");
       return {
-        name: path.basename(file),
-        bytes: new Uint8Array(await fs.readFile(file)),
+        name,
+        bytes: new Uint8Array(await readBoundedImportFile(file, maxBytes)),
       };
     });
     handle("backup:folder", async () => {

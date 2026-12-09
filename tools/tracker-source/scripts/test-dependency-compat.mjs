@@ -159,6 +159,24 @@ try {
     pass('actual Electron runtime loads the generated ASAR');
   }
 
+  const crossSpawn = require('cross-spawn');
+  const child = crossSpawn.sync(process.execPath, ['-e', 'process.stdout.write("ordinary argument")'], {
+    encoding: 'utf8',
+    timeout: 10000,
+  });
+  assert.equal(child.status, 0, child.stderr);
+  assert.equal(child.stdout, 'ordinary argument');
+  pass('cross-spawn runs a normal tool command without shell mode');
+
+  const tar = require('tar');
+  const tgz = path.join(fixture, 'synthetic.tgz');
+  const extract = path.join(fixture, 'tar-output');
+  await fs.mkdir(extract);
+  await tar.c({ cwd: files, file: tgz, gzip: true }, ['main.js', 'nested/two.txt']);
+  await tar.x({ cwd: extract, file: tgz });
+  assert.equal(await fs.readFile(path.join(extract, 'nested', 'two.txt'), 'utf8'), 'synthetic two');
+  pass('node-tar CommonJS gzip create and extract round trip');
+
   const archiver = require('archiver');
   const zip = archiver('zip');
   const buffers = [];
