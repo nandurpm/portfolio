@@ -1,3 +1,4 @@
+import { checkImportSize, importFileLimit } from './io/import-limits';
 import { App as NativeApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { native } from './native-tracker';
@@ -59,10 +60,12 @@ export async function installMobile() {
       return (await native.saveFile({ name, base64: btoa(binary), extension })).path;
     },
     async openFile(extensions) {
+      const maxBytes = importFileLimit(extensions);
       const r = await native.openFile({ extensions });
-      return r
-        ? { name: r.name, bytes: Uint8Array.from(atob(r.base64), (c) => c.charCodeAt(0)) }
-        : null;
+      if (!r) return null;
+      const padding = r.base64.endsWith('==') ? 2 : r.base64.endsWith('=') ? 1 : 0;
+      checkImportSize(Math.floor(r.base64.length * 3 / 4) - padding, maxBytes);
+      return { name: r.name, bytes: Uint8Array.from(atob(r.base64), (c) => c.charCodeAt(0)) };
     },
     async pdf(html, name) {
       await native.printReport({ html, name });

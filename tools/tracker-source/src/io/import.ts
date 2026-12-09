@@ -3,6 +3,8 @@ import { userError } from '../domain/user-error';
 import { isSalaryCategory } from '../domain/employment';
 import type ExcelJS from 'exceljs';
 import { excelCompatible } from './normalize';
+import { workbookDimensionsError } from './archive-limits';
+import { checkImportSize, IMPORT_CELLS, IMPORT_COLUMNS, IMPORT_ROWS, TABLE_IMPORT_BYTES } from './import-limits';
 import { freshPlan } from '../domain/defaults';
 import type { Plan, Entry, ImportPreview, Category, LoanRow } from '../domain/types';
 import { validatePlan, validateEntry } from '../domain/validation';
@@ -180,15 +182,25 @@ function importRows(
   }
   return { entries, warnings, unknownCategories };
 }
+async function loadedWorkbook(bytes: Uint8Array) {
+  checkImportSize(bytes.byteLength, TABLE_IMPORT_BYTES);
+  const compatible = await excelCompatible(bytes);
+  const { default: ExcelJS } = await import('exceljs');
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(compatible as any);
+  for (const sheet of workbook.worksheets) {
+    if (sheet.rowCount > IMPORT_ROWS || sheet.columnCount > IMPORT_COLUMNS ||
+        sheet.rowCount * sheet.columnCount > IMPORT_CELLS)
+      throw workbookDimensionsError();
+  }
+  return workbook;
+}
 export async function readWorkbook(
   bytes: Uint8Array,
   base: Plan = freshPlan(),
   map: ColumnMapping = defaultMapping,
 ): Promise<ImportPreview & { headers: string[] }> {
-  if (bytes.byteLength > 10 * 1024 * 1024) throw Error('Import is too large. Maximum size is 10 MB.');
-  const { default: ExcelJS } = await import('exceljs');
-  const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load((await excelCompatible(bytes)) as any);
+  const wb = await loadedWorkbook(bytes);
   const budget = wb.getWorksheet('Budget'),
     daily = wb.getWorksheet('Daily entries');
   if (!budget || !daily) throw Error('Workbook must contain Budget and Daily entries sheets.');
@@ -440,7 +452,20 @@ export function parseCSV(text: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [],
     field = '',
-    quoted = false;
+    quoted = false,
+    cells = 0;
+  const addField = () => {
+    if (row.length >= IMPORT_COLUMNS || ++cells > IMPORT_CELLS)
+      throw Error('Choose a smaller CSV. It has too many columns or cells.');
+    row.push(field);
+    field = '';
+  };
+  const addRow = () => {
+    if (rows.length >= IMPORT_ROWS) throw Error('Choose a smaller CSV. It has too many rows.');
+    addField();
+    rows.push(row);
+    row = [];
+  };
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     if (c === '"') {
@@ -449,32 +474,22 @@ export function parseCSV(text: string): string[][] {
         i++;
       } else quoted = !quoted;
     } else if (c === ',' && !quoted) {
-      row.push(field);
-      field = '';
+      addField();
     } else if ((c === '\n' || c === '\r') && !quoted) {
       if (c === '\r' && text[i + 1] === '\n') i++;
-      row.push(field);
-      rows.push(row);
-      row = [];
-      field = '';
+      addRow();
     } else field += c;
   }
-  if (field || row.length) {
-    row.push(field);
-    rows.push(row);
-  }
+  if (field || row.length) addRow();
   if (quoted) throw Error('CSV has an unclosed quote.');
   if (rows[0]?.[0]) rows[0][0] = rows[0][0].replace(/^\uFEFF/, '');
   return rows;
 }
 export async function inspectColumns(bytes: Uint8Array, name: string) {
-  if (bytes.byteLength > 10 * 1024 * 1024) throw Error('Import is too large. Maximum size is 10 MB.');
+  checkImportSize(bytes.byteLength, TABLE_IMPORT_BYTES);
   if (name.toLowerCase().endsWith('.csv'))
     return parseCSV(new TextDecoder().decode(bytes))[0] ?? [];
-  if (bytes.byteLength > 10 * 1024 * 1024) throw Error('Import is too large. Maximum size is 10 MB.');
-  const { default: ExcelJS } = await import('exceljs');
-  const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load((await excelCompatible(bytes)) as any);
+  const wb = await loadedWorkbook(bytes);
   const ws = wb.getWorksheet('Daily entries');
   if (!ws) throw Error('No Daily entries sheet found.');
   return headers(ws).headers.filter(Boolean);
@@ -484,7 +499,9 @@ export function readCSV(
   base: Plan,
   map = defaultMapping,
 ): ImportPreview & { headers: string[] } {
-  if (new TextEncoder().encode(text).byteLength > 10 * 1024 * 1024) throw Error('Import is too large. Maximum size is 10 MB.');
+  // Reject long JS strings before encoding, then enforce their actual UTF-8 size.
+  checkImportSize(text.length, TABLE_IMPORT_BYTES);
+  checkImportSize(new TextEncoder().encode(text).byteLength, TABLE_IMPORT_BYTES);
   const p = structuredClone(base),
     rows = parseCSV(text),
     head = rows.shift() ?? [];
