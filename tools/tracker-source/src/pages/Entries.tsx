@@ -34,6 +34,7 @@ import {
 } from '../domain/dates';
 import { reportDate } from '../domain/calculate';
 import { validateEntry } from '../domain/validation';
+import { ledgerPostingFlow, UNCATEGORIZED_EXPENSE_ID } from '../domain/ledger';
 import { triggerActionFeedback } from '../celebrations';
 import {
   PageHead,
@@ -52,9 +53,13 @@ type EntryFillField = 'categoryId' | 'date' | 'payment';
 export default function Entries({
   initialKind = 'Expense',
   widgetEntry,
+  initialFilter,
+  navigate,
 }: {
   initialKind?: 'Income' | 'Expense';
   widgetEntry?: { kind: 'Income' | 'Expense'; sequence: number };
+  initialFilter?: { categoryId: string; month: string };
+  navigate?: (page: string, section?: string) => void;
 }) {
   const p = usePlan(),
     s = p.settings,
@@ -65,8 +70,8 @@ export default function Entries({
   const [kind, setKind] = useState<'Income' | 'Expense'>(initialKind),
     [adding, setAdding] = useState(false),
     [search, setSearch] = useState(''),
-    [category, setCategory] = useState(''),
-    [month, setMonth] = useState(''),
+    [category, setCategory] = useState(initialFilter?.categoryId ?? ''),
+    [month, setMonth] = useState(initialFilter?.month ?? ''),
     [archive, setArchive] = useState(false),
     [sort, setSort] = useState('date-desc'),
     [selection, setSelection] = useState<Set<string>>(new Set()),
@@ -129,6 +134,16 @@ export default function Entries({
     });
     return () => cancelAnimationFrame(frame);
   }, [widgetEntry]);
+  const filteredFromBudget = !!initialFilter && !archive && category === initialFilter.categoryId && month === initialFilter.month;
+  const budgetThrough = month && reportDate(p) > monthEnd(month) ? monthEnd(month) : reportDate(p);
+  const linkedAccountExpenses = useMemo(() => filteredFromBudget
+    ? (p.ledgerTransactions ?? []).flatMap(event => {
+        if (event.date < month + '-01' || event.date > budgetThrough) return [];
+        const flow = ledgerPostingFlow(p, event);
+        return flow.expenses !== 0 && (flow.expenseCategoryId ?? UNCATEGORIZED_EXPENSE_ID) === category
+          ? [{ event, amount: flow.expenses }] : [];
+      }).sort((a, b) => b.event.date.localeCompare(a.event.date) || a.event.id.localeCompare(b.event.id))
+    : [], [p, filteredFromBudget, month, budgetThrough, category]);
   const rows = useMemo(() => {
     const q = search.toLowerCase();
     return p.entries
@@ -141,6 +156,7 @@ export default function Entries({
         (e) =>
           (!category || category === e.categoryId) &&
           (!month || e.date.startsWith(month)) &&
+          (!filteredFromBudget || e.date <= budgetThrough) &&
           (!q ||
             `${e.date} ${catMap.get(e.categoryId)?.name} ${e.description} ${e.amount} ${e.payment} ${e.notes}`
               .toLowerCase()
@@ -159,7 +175,7 @@ export default function Entries({
                 ? a.date.localeCompare(b.date)
                 : b.date.localeCompare(a.date),
       );
-  }, [p.entries, s.planStart, s.planEnd, archive, category, month, search, sort, catMap]);
+  }, [p.entries, s.planStart, s.planEnd, archive, category, month, search, sort, catMap, filteredFromBudget, budgetThrough]);
   const entrySummary = useMemo(() => {
     const active = p.entries.filter((e) => archive ? !inRange(e.date, s.planStart, s.planEnd) : inRange(e.date, s.planStart, s.planEnd));
     const income = active.filter((e) => catMap.get(e.categoryId)?.group === 'Income').reduce((sum, e) => sum + e.amount, 0);
@@ -609,6 +625,19 @@ export default function Entries({
           <Badge tone="income">{WEB_APP ? 'Private account sync' : 'Offline & private'}</Badge>
         }
       >
+        {filteredFromBudget && (
+          <div className="callout">
+            <strong>{catMap.get(category)?.name || 'Uncategorised expenses'} · {monthLabel(month, true)}</strong>
+            <p>Matching daily entries through {displayDate(budgetThrough, s.dateFormat)}.</p>
+            {linkedAccountExpenses.length > 0 && <details>
+              <summary>Also counted: {linkedAccountExpenses.length} account transactions</summary>
+              <ul>{linkedAccountExpenses.map(({ event, amount }) =>
+                <li key={event.id}>{displayDate(event.date, s.dateFormat)} · {event.description || event.kind.replaceAll('-', ' ')} · {money(amount)}</li>
+              )}</ul>
+              {navigate && <button className="button secondary" onClick={() => navigate('accounts', 'Recent account activity')}>Manage account transactions</button>}
+            </details>}
+          </div>
+        )}
         <div className="filter-bar">
           <div className="search-box">
             <Search size={17} />
@@ -1135,6 +1164,7 @@ export default function Entries({
               onChange={(e) => setBulkValues({ ...bulkValues, categoryId: e.target.value })}
             >
               <option value="">Keep existing category</option>
+              {category === UNCATEGORIZED_EXPENSE_ID && <option value={UNCATEGORIZED_EXPENSE_ID}>Uncategorised account expenses</option>}
               {p.categories.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}

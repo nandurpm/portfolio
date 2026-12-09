@@ -154,6 +154,7 @@ export function Shell() {
   const androidMore = more && android;
   const [accountAction, setAccountAction] = useState<{ kind: 'transfer'; sequence: number }>();
   const [navigationSection, setNavigationSection] = useState<string | undefined>();
+  const [entryFilter, setEntryFilter] = useState<{ categoryId: string; month: string }>();
   const [widgetEntry, setWidgetEntry] = useState<{ kind: 'Income' | 'Expense'; sequence: number }>();
   const navigate = useCallback((next: string, section?: string) => {
     if (next === "help") { setShortcutHelp(true); setMore(false); return; }
@@ -161,6 +162,8 @@ export function Shell() {
     setPage(next);
     setMore(false);
     setNavigationSection(section);
+    setEntryFilter(undefined);
+    setWidgetEntry(undefined);
     document.querySelector(".main-scroll")?.scrollTo(0, 0);
     document.querySelector(".workspace")?.scrollTo(0, 0);
   }, []);
@@ -169,8 +172,13 @@ export function Shell() {
   const transfer = () => { setAccountAction(previous => ({ kind: 'transfer', sequence: (previous?.sequence ?? 0) + 1 })); navigate('accounts'); setQuickAdd(false); };
   const addEntry = useCallback((kind: 'Income' | 'Expense') => {
     setEntryKind(kind);
-    setPage('entries');
-  }, []);
+    navigate('entries');
+    setWidgetEntry(previous => ({ kind, sequence: (previous?.sequence ?? 0) + 1 }));
+  }, [navigate]);
+  const openBudgetEntries = useCallback((filter: { categoryId: string; month: string }) => {
+    navigate('entries', 'Your transactions');
+    setEntryFilter(filter);
+  }, [navigate]);
   useEffect(() => {
     if (loading) return;
     let cancelled = false;
@@ -224,8 +232,8 @@ export function Shell() {
   // Reuse the selected element across parent menu/save-status renders. Refresh on
   // plan edits, screen inputs and the minute clock (including live-date rollover).
   const activeScreen = useMemo(() => (
-    page === 'dashboard' ? <Home navigate={navigate} addEntry={addEntry} openAdd={openAdd} /> :
-    page === 'entries' ? <Entries initialKind={entryKind} widgetEntry={widgetEntry} /> :
+    page === 'dashboard' ? <Home navigate={navigate} addEntry={addEntry} openAdd={openAdd} openBudgetEntries={openBudgetEntries} /> :
+    page === 'entries' ? <Entries initialKind={entryKind} widgetEntry={widgetEntry} initialFilter={entryFilter} navigate={navigate} /> :
     page === 'activity' ? <Activity navigate={navigate} /> :
     page === 'accounts' ? <Accounts action={accountAction} onActionHandled={accountActionDone} navigate={navigate} /> :
     page === 'employment' ? <Employment /> :
@@ -234,7 +242,7 @@ export function Shell() {
     page === 'forecast' ? <Forecast /> :
     page === 'balances' ? <Balances /> :
     page === 'reports' ? <Reports /> : <Settings navigate={navigate} />
-  ), [Home, page, p, tick, entryKind, widgetEntry, navigate, addEntry, openAdd, accountAction, accountActionDone]);
+  ), [Home, page, p, tick, entryKind, widgetEntry, navigate, addEntry, openAdd, accountAction, accountActionDone, entryFilter, openBudgetEntries]);
   useEffect(() => {
     document.title = `${current.name} · Tracker`;
   }, [current.name]);
@@ -246,8 +254,8 @@ export function Shell() {
       if (action === 'refresh') { navigate('dashboard'); return; }
       const kind = action === 'income' ? 'Income' : 'Expense';
       setEntryKind(kind);
-      setWidgetEntry(previous => ({ kind, sequence: (previous?.sequence ?? 0) + 1 }));
       navigate('entries');
+      setWidgetEntry(previous => ({ kind, sequence: (previous?.sequence ?? 0) + 1 }));
     });
     void store
       .load()
