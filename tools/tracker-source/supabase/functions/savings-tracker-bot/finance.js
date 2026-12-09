@@ -510,7 +510,7 @@ function defaultAmount(p, c, m, mode = p.settings.mode) {
     );
   }
   const provision = p.provisions?.find((r) => r.enabled && r.categoryId === c.id);
-  if (provision) {
+  if (provision && (m >= provision.startMonth || !provision.preserveBudgetBeforeStart)) {
     if (m < provision.startMonth) return 0;
     const end = m > p.settings.planEnd ? m : p.settings.planEnd;
     const dueMonths = monthsBetween(provision.firstDueMonth, end).filter(

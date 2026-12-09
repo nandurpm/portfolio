@@ -63,7 +63,7 @@ export function UpcomingDues({ navigate, asOf = today() }: Props) {
   function add(e: FormEvent) {
     e.preventDefault();
     void save(async () => {
-      if (!await confirm('Save recurring bill?', 'This shows the bill under Upcoming dues and uses the amount in your plan forecast. It does not create a transaction, reserve cash, or send a push notification.', false, 'Save bill reminder')) return;
+      if (!await confirm('Save recurring bill?', 'This replaces the category’s default forecast from the first due month: the bill amount in due months, zero in other months. Earlier budgets and manual monthly overrides are kept. No transaction, cash reserve, or push notification is created.', false, 'Save bill reminder')) return;
       store.change('Add recurring bill reminder', (d) => addBillReminder(d, {
         ...reminder, everyMonths: Number(reminder.everyMonths), billAmount: Number(reminder.billAmount),
       }));

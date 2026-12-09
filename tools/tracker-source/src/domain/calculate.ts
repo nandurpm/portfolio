@@ -96,7 +96,9 @@ export function defaultAmount(p: Plan, c: Category, m: string, mode = p.settings
     );
   }
   const provision = p.provisions?.find((r) => r.enabled && r.categoryId === c.id);
-  if (provision) {
+  // A new Home reminder replaces the category forecast only from its start month.
+  // Preserve historical behavior for previously saved provisions.
+  if (provision && (m >= provision.startMonth || !provision.preserveBudgetBeforeStart)) {
     if (m < provision.startMonth) return 0;
     const end = m > p.settings.planEnd ? m : p.settings.planEnd;
     const dueMonths = monthsBetween(provision.firstDueMonth, end).filter(

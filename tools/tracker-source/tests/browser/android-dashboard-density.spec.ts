@@ -36,8 +36,9 @@ for (const width of [320, 360, 390, 412, 480]) {
     await page.locator('.mobile-analysis > summary').click();
     const context = page.locator('.dashboard-context');
     await expect(context).toBeVisible();
-    await page.getByLabel('Review month', {exact:true}).selectOption('2026-12');
-    await expect(page.getByLabel('Review month', {exact:true})).toHaveValue('2026-12');
+    await context.getByLabel('Review month', {exact:true}).selectOption('2026-12');
+    await expect(context.getByLabel('Review month', {exact:true})).toHaveValue('2026-12');
+    await expect(home.locator('.tracker-home-month').getByLabel('Review month', {exact:true})).toHaveValue('2026-12');
     await page.getByLabel('Report through date', {exact:true}).fill('2026-11-03');
     await context.getByRole('button', {name: 'Reset report date to today'}).click();
     expect(await page.evaluate(() => JSON.parse(localStorage.getItem('savings-expence-v1')!).data.settings.liveDate)).toBe(true);

@@ -187,5 +187,6 @@ export function addBillReminder(plan: Plan, input: {
     id: crypto.randomUUID(), categoryId: input.categoryId, startMonth: month, firstDueMonth: month,
     everyMonths: input.everyMonths, billAmount: input.billAmount, dueDay: Number(input.firstDueDate.slice(8)),
     monthlyAmount: 0, openingReserve: 0, allocationDay: plan.settings.salaryDay, enabled: true,
+    preserveBudgetBeforeStart: true,
   });
 }

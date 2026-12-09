@@ -298,4 +298,5 @@ export interface Provision {
   allocationDay: number;
   dueDay: number;
   enabled: boolean;
+  preserveBudgetBeforeStart?: boolean;
 }

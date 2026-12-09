@@ -16,7 +16,9 @@
   EMI dates. Past dates are flagged for review, not labeled as bank-confirmed
   missed payments. Open Loan & Closure for recording EMI payments.
 - Recurring bills are in-app reminders and feed the existing forecast, not
-  automatic expense postings. A payment must be explicitly confirmed; it may
+  automatic expense postings. The schedule replaces the default from its first
+  due month onward; earlier budgets and explicit monthly overrides are kept.
+  A payment must be explicitly confirmed; it may
   link an eligible recorded entry or record a new expense when none exists.
   The panel does not make payments or send push notifications.
 
