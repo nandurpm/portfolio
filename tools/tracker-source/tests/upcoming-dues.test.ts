@@ -3,7 +3,7 @@ import { freshPlan } from '../src/domain/defaults';
 import { addBillReminder, billCandidates, linkBillReceipt, recordBillPayment, upcomingDues } from '../src/domain/upcoming-dues';
 import type { LedgerTransaction, LoanRow, Plan } from '../src/domain/types';
 import { validatePlan } from '../src/domain/validation';
-import { actual } from '../src/domain/calculate';
+import { actual, fullAmount, key } from '../src/domain/calculate';
 
 const asOf = '2026-12-28';
 const target = { provisionId: 'electricity', dueMonth: '2027-01' };
@@ -76,6 +76,22 @@ describe('upcoming dues', () => {
       .toMatchObject({ remaining: 750, kind: 'bill' });
     expect(() => addBillReminder(p, { categoryId: 'demo-bill', firstDueDate: '2027-01-31', billAmount: 750, everyMonths: 1 }))
       .toThrow(/already has a bill schedule/);
+  });
+
+  it('preserves pre-start category budgets and monthly overrides through validation', () => {
+    const p = sample();
+    const category = p.categories.find((c) => c.id === 'demo-bill')!;
+    category.amount = 1200;
+    expect(fullAmount(p, category, '2026-11')).toBe(0); // legacy provision behavior
+    p.provisions = [];
+    p.overrides[key('2027-03', category.id)] = 800;
+    addBillReminder(p, { categoryId: category.id, firstDueDate: '2027-02-08', billAmount: 1100, everyMonths: 2 });
+    const validated = validatePlan(JSON.parse(JSON.stringify(p)));
+    const savedCategory = validated.categories.find((c) => c.id === category.id)!;
+    expect(['2026-12', '2027-01', '2027-02', '2027-03', '2027-04', '2027-05']
+      .map((month) => fullAmount(validated, savedCategory, month)))
+      .toEqual([1200, 1200, 1100, 800, 1100, 0]);
+    expect(validated.entries).toEqual([]);
   });
 
   it('links an existing payment without changing its amount, date, or expense totals', () => {

@@ -116,6 +116,7 @@ export const planSchema = z.object({
         allocationDay: z.number().int().min(1).max(31),
         dueDay: z.number().int().min(1).max(31),
         enabled: z.boolean(),
+        preserveBudgetBeforeStart: z.boolean().optional(),
       }),
     )
     .max(1000)
