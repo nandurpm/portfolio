@@ -1,0 +1,248 @@
+name: Verify published Tracker native upgrade (no release)
+on:
+  push:
+    branches: [verify/tracker-published-upgrade]
+    paths: ['.github/workflows/tracker-published-upgrade.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: Verify public Android APK upgrade on disposable emulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: android-actions/setup-android@v4
+      - name: Fetch published APKs and verify release integrity
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION=3.1.0
+          TAG=tracker-v$VERSION
+          BASE="$RUNNER_TEMP/tracker-android-release"
+          mkdir -p "$BASE/previous" "$BASE/current"
+          export VERSION
+          PREVIOUS="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --slurp |
+            jq -er --arg v "$VERSION" '[flatten[] | select(.draft==false and .prerelease==false) |
+            . as $r | ($r.tag_name | capture("^tracker-v(?<version>[0-9]+\\.[0-9]+\\.[0-9]+)$").version) as $s |
+            select(($s|split(".")|map(tonumber)) < ($v|split(".")|map(tonumber))) |
+            select(any($r.assets[]; .name == ("Savings-and-Expense-Tracker-"+$s+".apk") and .state=="uploaded") and
+                   any($r.assets[]; .name=="SHA256SUMS.txt" and .state=="uploaded")) |
+            {version:$s,key:($s|split(".")|map(tonumber))}] | sort_by(.key) | last | .version')"
+          sdkmanager --install 'platform-tools' 'build-tools;36.0.0'
+          APK_SIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          for v in "$PREVIOUS" "$VERSION"; do
+            if [[ "$v" == "$VERSION" ]]; then d="$BASE/current"; else d="$BASE/previous"; fi
+            a="Savings-and-Expense-Tracker-$v.apk"
+            gh release download "tracker-v$v" --repo "$GITHUB_REPOSITORY" -p "$a" -p SHA256SUMS.txt --dir "$d"
+            (cd "$d"; awk -v f="$a" '$2 == f || $2 == ("*" f) {print; n++} END{if(n!=1)exit 1}' SHA256SUMS.txt > expected.txt; sha256sum -c expected.txt)
+            "$APK_SIGNER" verify --print-certs "$d/$a" > "$d/cert.txt"
+            sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$d/cert.txt" > "$d/cert.sha"
+            grep -Eq '^[[:xdigit:]]{64}$' "$d/cert.sha"
+          done
+          cmp "$BASE/previous/cert.sha" "$BASE/current/cert.sha"
+          echo "TRACKER_PREVIOUS_APK=$BASE/previous/Savings-and-Expense-Tracker-$PREVIOUS.apk" >> "$GITHUB_ENV"
+          printf 'Release: %s -> %s; published SHA256 and signing certificate matched.\n' "$PREVIOUS" "$VERSION" >> "$GITHUB_STEP_SUMMARY"
+      - name: Prepare isolated Android 16 emulator
+        timeout-minutes: 12
+        shell: bash
+        run: |
+          set -euo pipefail
+          EVIDENCE="$RUNNER_TEMP/tracker-android-evidence"
+          mkdir -p "$EVIDENCE"
+          # Report the emulator's own failure before returning. Waiting for adb
+          # alone hides an exited emulator and previously stranded diagnostics.
+          report_boot_failure() {
+            local result=$?
+            if (( result != 0 )); then
+              echo '::error::Android emulator did not become ready; bootstrap diagnostics follow.'
+              for log in avd-create.log avd-list.log acceleration.log emulator.log; do
+                if [[ -f "$EVIDENCE/$log" ]]; then
+                  echo "::group::$log"
+                  tail -n 120 "$EVIDENCE/$log" || true
+                  echo '::endgroup::'
+                fi
+              done
+              timeout 10 adb devices -l || true
+            fi
+          }
+          trap report_boot_failure EXIT
+          # GitHub-hosted Linux runners support KVM. These permissions apply only
+          # to this disposable CI machine; no user's device or data is accessed.
+          test -c /dev/kvm
+          sudo chmod 666 /dev/kvm
+          sdkmanager --install 'emulator' 'system-images;android-36;google_apis;x86_64'
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/tracker-avds"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | avdmanager create avd --force --name tracker-api36 \
+            --package 'system-images;android-36;google_apis;x86_64' --device pixel_6 \
+            2>&1 | tee "$EVIDENCE/avd-create.log"
+          test -s "$ANDROID_AVD_HOME/tracker-api36.avd/config.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds > "$EVIDENCE/avd-list.log" 2>&1
+          grep -Fx tracker-api36 "$EVIDENCE/avd-list.log"
+          "$ANDROID_HOME/emulator/emulator" -accel-check > "$EVIDENCE/acceleration.log" 2>&1
+          timeout 20 adb start-server
+          nohup "$ANDROID_HOME/emulator/emulator" -avd tracker-api36 -port 5554 \
+            -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader \
+            -accel on -camera-back none -camera-front none \
+            > "$EVIDENCE/emulator.log" 2>&1 &
+          EMULATOR_PID=$!
+          READY=false
+          DEADLINE=$((SECONDS + 300))
+          while (( SECONDS < DEADLINE )); do
+            if ! kill -0 "$EMULATOR_PID" 2>/dev/null; then
+              echo '::error::Android emulator exited before boot completed.'
+              wait "$EMULATOR_PID" || true
+              exit 1
+            fi
+            if [[ "$(timeout 5 adb -s emulator-5554 get-state 2>/dev/null || true)" == device ]] && \
+               [[ "$(timeout 5 adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then
+              READY=true
+              break
+            fi
+            sleep 2
+          done
+          test "$READY" = true
+          adb -s emulator-5554 shell input keyevent 82
+          adb -s emulator-5554 shell settings put global window_animation_scale 0
+          adb -s emulator-5554 shell settings put global transition_animation_scale 0
+          adb -s emulator-5554 shell settings put global animator_duration_scale 0
+      - name: Verify signed APK installation and in-place upgrade
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -euo pipefail
+          PKG=com.nandakumar.savingsexpensetracker
+          APK="$RUNNER_TEMP/tracker-android-release/current/Savings-and-Expense-Tracker-3.1.0.apk"
+          VERSION=3.1.0
+          test -s "$TRACKER_PREVIOUS_APK"
+          set_adbd_mode() {
+            local mode="$1" expected_uid="$2" uid deadline=$((SECONDS + 60))
+            local log="$RUNNER_TEMP/tracker-android-evidence/adb-$mode.log"
+            while (( SECONDS < deadline )); do
+              # adbd restarts its transport during root/unroot. A closed socket
+              # can report failure even when the requested transition succeeded.
+              timeout 10 adb -s emulator-5554 "$mode" >> "$log" 2>&1 || true
+              if timeout 10 adb -s emulator-5554 wait-for-device; then
+                uid="$(timeout 10 adb -s emulator-5554 shell id -u 2>/dev/null | tr -d '\r' || true)"
+                if [[ "$uid" == "$expected_uid" ]]; then return 0; fi
+              fi
+              sleep 2
+            done
+            echo "::error::Emulator adbd did not reach $mode mode (UID $expected_uid)."
+            tail -n 20 "$log" || true
+            return 1
+          }
+          # Only synthetic data on a newly created emulator; never sign in.
+          # adb root is used solely to plant/read a non-financial private-file
+          # marker because production APKs correctly disallow run-as.
+          if [[ -n "${TRACKER_PREVIOUS_APK:-}" ]]; then
+            adb -s emulator-5554 install "$TRACKER_PREVIOUS_APK"
+            adb -s emulator-5554 shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS
+            adb -s emulator-5554 shell am start -W -n "$PKG/.MainActivity"
+            adb -s emulator-5554 shell am force-stop "$PKG"
+            set_adbd_mode root 0
+            APP_UID="$(adb -s emulator-5554 shell stat -c '%u' "/data/user/0/$PKG" | tr -d '\r')"
+            [[ "$APP_UID" =~ ^[0-9]+$ ]]
+            adb -s emulator-5554 shell "mkdir -p /data/user/0/$PKG/files; printf 'tracker-upgrade-fixture' > /data/user/0/$PKG/files/widget-upgrade-probe; chown $APP_UID:$APP_UID /data/user/0/$PKG/files /data/user/0/$PKG/files/widget-upgrade-probe; restorecon -RF /data/user/0/$PKG/files"
+            set_adbd_mode unroot 2000
+          fi
+          adb -s emulator-5554 install -r "$APK"
+          if [[ -n "${TRACKER_PREVIOUS_APK:-}" ]]; then
+            set_adbd_mode root 0
+            test "$(adb -s emulator-5554 shell cat "/data/user/0/$PKG/files/widget-upgrade-probe" | tr -d '\r')" = tracker-upgrade-fixture
+            set_adbd_mode unroot 2000
+            echo 'Previous signed APK upgraded successfully; isolated private-file marker survived.'
+          fi
+          adb -s emulator-5554 shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS
+          adb -s emulator-5554 shell dumpsys package "$PKG" > "$RUNNER_TEMP/tracker-android-evidence/package.txt"
+          grep -F "versionCode=30100 " "$RUNNER_TEMP/tracker-android-evidence/package.txt"
+          grep -F "versionName=$VERSION" "$RUNNER_TEMP/tracker-android-evidence/package.txt"
+          adb -s emulator-5554 shell am start -W -n "$PKG/.MainActivity" | tee "$RUNNER_TEMP/tracker-android-evidence/launch.txt"
+          grep -F 'Status: ok' "$RUNNER_TEMP/tracker-android-evidence/launch.txt"
+          adb -s emulator-5554 shell pidof "$PKG"
+          adb -s emulator-5554 exec-out screencap -p > "$RUNNER_TEMP/tracker-android-evidence/installed.png"
+      - name: Retain Android test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tracker-published-android-upgrade-evidence
+          path: ${{ runner.temp }}/tracker-android-evidence/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Stop disposable emulator
+        if: always()
+        run: adb -s emulator-5554 emu kill || true
+
+  windows:
+    name: Verify public Windows installer upgrade on disposable runner
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Verify releases and run non-production Windows install-over
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $current = [version]'3.1.0'
+          $json = gh api --paginate "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" --slurp
+          if ($LASTEXITCODE) { throw 'Release lookup failed.' }
+          $pages = $json | ConvertFrom-Json -NoEnumerate
+          $prior = foreach ($page in $pages) {
+            foreach ($r in $page) {
+              if (-not $r.draft -and -not $r.prerelease -and $r.tag_name -match '^tracker-v(\d+\.\d+\.\d+)$') {
+                $v = [version]$Matches[1]
+                $a = "Savings-and-Expense-Tracker-Setup-$v.exe"
+                if ($v -lt $current -and ($r.assets.name -contains $a) -and ($r.assets.name -contains 'SHA256SUMS.txt')) { $v }
+              }
+            }
+          }
+          $old = $prior | Sort-Object -Descending | Select-Object -First 1
+          if (-not $old) { throw 'No previous published Windows installer with a checksum manifest.' }
+          $root = Join-Path $env:RUNNER_TEMP 'tracker-published-windows'
+          $app = Join-Path $root 'app'
+          $signatures = @()
+          foreach ($v in @($old,$current)) {
+            $dir = Join-Path $root $v
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            $name = "Savings-and-Expense-Tracker-Setup-$v.exe"
+            gh release download "tracker-v$v" -R $env:GITHUB_REPOSITORY -p $name -p SHA256SUMS.txt -D $dir
+            if ($LASTEXITCODE) { throw "Failed to download $v." }
+            $installer = Join-Path $dir $name
+            $line = @(Get-Content (Join-Path $dir 'SHA256SUMS.txt') | Where-Object { $_ -match "^[A-Fa-f0-9]{64}\s+\*?$([regex]::Escape($name))$" })
+            if ($line.Count -ne 1 -or (Get-FileHash -Path $installer -Algorithm SHA256).Hash -ne $line[0].Substring(0,64)) { throw "SHA256 mismatch: $v." }
+            $sig = Get-AuthenticodeSignature -FilePath $installer
+            $signatures += $sig
+            "Installer $v Authenticode: $($sig.Status)" >> $env:GITHUB_STEP_SUMMARY
+            $log = Join-Path $dir 'install.log'
+            $p = Start-Process -FilePath $installer -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=$([char]34)$app$([char]34) /LOG=$([char]34)$log$([char]34)" -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "Installer $v exited with $($p.ExitCode)." }
+            $exe = Join-Path $app 'Savings and Expense Tracker.exe'
+            if (-not (Test-Path -LiteralPath $exe)) { throw "Missing installed executable after $v." }
+            $marker = Join-Path $app 'synthetic-upgrade-marker.txt'
+            if ($v -eq $old) { Set-Content $marker -Value 'tracker-synthetic-fixture' }
+            elseif ((Get-Content $marker -Raw).Trim() -ne 'tracker-synthetic-fixture') { throw 'Upgrade removed the synthetic install-directory marker.' }
+          }
+          $uninstall = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\com.nandakumar.savingsandexpencetracker_is1'
+          if ((Get-ItemProperty -LiteralPath $uninstall).DisplayVersion -ne "$current") { throw 'Registered version does not match the expected upgrade.' }
+          "Windows install-over passed: $old -> $current, registered version verified, synthetic file retained. This does not verify a real customer ledger." >> $env:GITHUB_STEP_SUMMARY
+          if (@($signatures | Where-Object { $_.Status -ne 'Valid' }).Count -gt 0) {
+            throw 'Windows install-over finished, but at least one installer lacks valid Authenticode. Do not certify a signed Windows upgrade.'
+          }
+          if ($signatures[0].SignerCertificate.Thumbprint -ne $signatures[1].SignerCertificate.Thumbprint) {
+            throw 'Both signatures are valid but signer certificates differ; publisher continuity needs review.'
+          }
+      - name: Retain installer logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tracker-published-windows-upgrade-evidence
+          path: ${{ runner.temp }}/tracker-published-windows/*/install.log
+          if-no-files-found: ignore
+          retention-days: 7
+
