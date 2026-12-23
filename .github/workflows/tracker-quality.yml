@@ -25,6 +25,8 @@ jobs:
       - run: npm ci --ignore-scripts
       - name: Verify least-privilege tracker release workflow permissions
         run: ruby ../../.github/scripts/test-tracker-release-permissions.rb
+      - name: Verify automatic release guard fails closed
+        run: python3 ../../.github/scripts/test-tracker-release-needed.py
       - run: npm run check
       - name: Verify the served build against its trusted manifest
         run: |

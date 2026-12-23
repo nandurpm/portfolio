@@ -43,14 +43,8 @@ jobs:
           # UI-only Android releases retain the shared version policy without shipping an EXE.
           WINDOWS_NEEDED="$(node -e "const p=require('./tools/tracker-source/package.json'); const targets=p.trackerReleasePlatforms ?? ['android','windows']; if (!Array.isArray(targets) || !targets.includes('android') || targets.some(x => !['android','windows'].includes(x))) throw Error('Invalid trackerReleasePlatforms'); process.stdout.write(String(targets.includes('windows')))")"
           echo "windows_needed=$WINDOWS_NEEDED" >> "$GITHUB_OUTPUT"
-          if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF_TYPE}" == "branch" ]] && \
-             gh release view "tracker-v${VERSION}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            echo "release_needed=false" >> "${GITHUB_OUTPUT}"
-            echo "Release tracker-v${VERSION} is already published; no new APK or EXE needed."
-          else
-            echo "release_needed=true" >> "${GITHUB_OUTPUT}"
-            echo "Release build requested for tracker-v${VERSION}."
-          fi
+          bash .github/scripts/tracker-release-needed.sh "$VERSION"
+
   quality:
     needs: prepare
     if: needs.prepare.outputs.release_needed == 'true'
