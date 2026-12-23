@@ -80,6 +80,56 @@ try {
   process.chdir(original);
   pass('archiver-utils exclusions and Jake/FileList pattern API');
 
+  // The plist workspace delegates all parsing/building to the patched release,
+  // restoring only the legacy default export needed by packaging dependencies.
+  const propertyList = {
+    CFBundleIdentifier: 'org.example.synthetic',
+    CFBundleVersion: '1.2.3',
+    synthetic: { enabled: false, empty: '', items: [1, 'two'] },
+  };
+  const plist = require('plist');
+  const plistEsm = await import('plist');
+  const plistUpstream = await import('plist-patched');
+  assert.equal(plist.parse, plistUpstream.parse);
+  assert.equal(plist.build, plistUpstream.build);
+  assert.equal(plistEsm.default.parse, plistUpstream.parse);
+  assert.deepEqual(plist.parse(plist.build(propertyList)), propertyList);
+  const plistPath = path.join(files, 'Info.plist');
+  const simplePlist = require('simple-plist');
+  simplePlist.writeFileSync(plistPath, propertyList);
+  assert.deepEqual(simplePlist.readFileSync(plistPath), propertyList);
+  const { savePlistFile, parsePlistFile } = require('app-builder-lib/out/util/plist.js');
+  await savePlistFile(plistPath, propertyList);
+  assert.deepEqual(await parsePlistFile(plistPath), propertyList);
+  const { UsbmuxProtocolWriter } = require('native-run/dist/ios/lib/protocol/usbmux.js');
+  const packets = [];
+  new UsbmuxProtocolWriter().write({ write: packet => packets.push(packet) }, {
+    messageType: 'ListDevices',
+    extraFields: { synthetic: true },
+  });
+  assert.equal(packets[0].readUInt32LE(0), 16 + packets[1].length);
+  assert.equal(plist.parse(packets[1]).MessageType, 'ListDevices');
+  assert.equal(typeof require('@electron/universal').makeUniversalApp, 'function');
+  assert.equal(typeof (await import('@electron/osx-sign')).signAsync, 'function');
+  pass('patched plist legacy imports, XML fixture, wrappers and mock USB protocol');
+
+  // Each installed semver major gets the official patched version in its
+  // original major line, including the legacy Electron and Babel consumers.
+  const lock = JSON.parse(await fs.readFile(path.join(root, 'package-lock.json'), 'utf8'));
+  const patchedSemver = { '5': '5.7.3', '6': '6.3.2', '7': '7.8.6' };
+  for (const [name, entry] of Object.entries(lock.packages)) {
+    if (!name.endsWith('/semver')) continue;
+    const semver = require(path.join(root, name));
+    assert.equal(entry.version, patchedSemver[entry.version.split('.')[0]]);
+    assert.equal(semver.satisfies('1.2.3', '^1.0.0'), true);
+    assert.equal(semver.satisfies('2.0.0', '^1.0.0'), false);
+    assert.equal(semver.maxSatisfying(['1.2.3','1.9.9','2.0.0'], '^1.0.0'), '1.9.9');
+  }
+  assert.equal(lock.packages['node_modules/plist-patched'].version, '5.0.1');
+  assert.equal(lock.packages['node_modules/plist'].resolved, 'compat/plist-default');
+  assert.equal(Object.keys(lock.packages).filter(name => name.endsWith('/plist')).length, 1);
+  pass('same-major patched semver versions and actual plist alias resolution');
+
   const { FileMatcher } = require('app-builder-lib/out/fileMatcher.js');
   const matcher = new FileMatcher(files, path.join(fixture, 'target'), (value) => value, [
     '**/*',
