@@ -6,7 +6,7 @@
     "android",
     "windows"
   ],
-  "description": "Offline personal savings, expenses and loan planning",
+  "description": "Personal savings, expenses and loan planning with optional account sync",
   "author": "Nandakumar",
   "license": "MIT",
   "private": true,
