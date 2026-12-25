@@ -168,7 +168,7 @@ jobs:
           adb -s emulator-5554 exec-out screencap -p > "$RUNNER_TEMP/tracker-android-evidence/installed.png"
       - name: Retain Android test evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: tracker-published-android-upgrade-evidence
           path: ${{ runner.temp }}/tracker-android-evidence/
@@ -239,7 +239,7 @@ jobs:
           }
       - name: Retain installer logs
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: tracker-published-windows-upgrade-evidence
           path: ${{ runner.temp }}/tracker-published-windows/*/install.log
