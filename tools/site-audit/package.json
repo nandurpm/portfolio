@@ -6,11 +6,11 @@
     "minify": "node minify.cjs"
   },
   "devDependencies": {
-    "playwright": "1.56.1",
-    "axe-core": "4.10.3",
-    "lighthouse": "12.8.2",
+    "playwright": "1.66.1",
+    "axe-core": "4.14.1",
+    "lighthouse": "13.9.1",
     "clean-css": "5.3.3",
-    "terser": "5.44.0",
-    "vnu-jar": "26.10.12"
+    "terser": "5.51.4",
+    "vnu-jar": "26.12.22"
   }
 }
