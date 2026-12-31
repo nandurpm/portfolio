@@ -10,6 +10,6 @@
   },
   "dependencies": {
     "glob-modern": "npm:glob@14.0.9",
-    "minimatch": "11.0.12"
+    "minimatch": "11.0.21"
   }
 }
