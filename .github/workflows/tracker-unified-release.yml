@@ -32,7 +32,7 @@ jobs:
       release_needed: ${{ steps.check.outputs.release_needed }}
       windows_needed: ${{ steps.check.outputs.windows_needed }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Skip already-published versions on automatic branch pushes
         id: check
         env:
@@ -53,8 +53,8 @@ jobs:
       run:
         working-directory: tools/tracker-source
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: tools/tracker-source/.nvmrc
           cache: npm
@@ -77,7 +77,7 @@ jobs:
         run: npm run build:web && npm run check:bundle
       - name: Verify Web and native financial engine parity
         run: npm run build:release && node scripts/verify-financial-parity.mjs dist-web dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: tracker-web-${{ github.sha }}
           path: tools/tracker-source/dist-web
@@ -92,8 +92,8 @@ jobs:
       run:
         working-directory: tools/tracker-source
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: tools/tracker-source/.nvmrc
           cache: npm
@@ -116,7 +116,7 @@ jobs:
           if ($actual -ne $version) { throw "Windows installer version $actual does not match $version." }
           New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP/tracker-windows" | Out-Null
           Copy-Item -LiteralPath $installer -Destination "$env:RUNNER_TEMP/tracker-windows/"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: tracker-windows-${{ github.sha }}
           path: ${{ runner.temp }}/tracker-windows/*.exe
@@ -131,13 +131,13 @@ jobs:
       run:
         working-directory: tools/tracker-source
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: tools/tracker-source/.nvmrc
           cache: npm
           cache-dependency-path: tools/tracker-source/package-lock.json
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
@@ -386,7 +386,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/tracker-android-evidence"
           timeout 30 adb -s emulator-5554 pull /sdcard/Android/data/com.nandakumar.savingsexpensetracker/files/widget-test-screenshots "$RUNNER_TEMP/tracker-android-evidence/" 2>/dev/null || true
           timeout 20 adb -s emulator-5554 logcat -d -s AndroidRuntime:E > "$RUNNER_TEMP/tracker-android-evidence/crashes.txt" 2>/dev/null || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: tracker-android-tests-${{ github.sha }}
@@ -402,7 +402,7 @@ jobs:
         timeout-minutes: 1
         shell: bash
         run: timeout 10 adb -s emulator-5554 emu kill >/dev/null 2>&1 || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: tracker-android-${{ github.sha }}
           path: ${{ runner.temp }}/tracker-android/*.apk
@@ -416,13 +416,13 @@ jobs:
     if: always() && needs.quality.result == 'success' && needs.android.result == 'success' && (needs.windows.result == 'success' || (needs.prepare.outputs.windows_needed == 'false' && needs.windows.result == 'skipped'))
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@v8
         with:
           name: tracker-windows-${{ github.sha }}
           path: release-assets
         if: needs.prepare.outputs.windows_needed == 'true'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: tracker-android-${{ github.sha }}
           path: release-assets
